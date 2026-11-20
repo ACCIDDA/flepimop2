@@ -180,31 +180,31 @@ def _dispatch_to_job(inner: CliCommand, job_kwargs: dict[str, Any]) -> None:
     if no_cache:
         logger.debug("Skipping job cache (--no-cache).")
 
-    start_time = perf_counter()
-    try:
-        if isinstance(inner, ProcessCommand) and job.execution == PARALLEL:
-            if not job.supports_plan:
-                msg = (
-                    f"Job backend '{job.module}' does not support "
-                    "parallel process execution."
-                )
-                raise click.ClickException(msg)
+    if isinstance(inner, ProcessCommand) and job.execution == PARALLEL:
+        if not job.supports_plan:
+            msg = (
+                f"Job backend '{job.module}' does not support "
+                "parallel process execution."
+            )
+            raise click.ClickException(msg)
 
-            is_detached = bool(getattr(job, "detach", False))
-            if is_detached and not job.supports_detached_plan:
-                logger.debug(
-                    "Job backend '%s' does not support detached plans; "
-                    "falling back to monolithic submission.",
-                    job.module,
-                )
-                standard_result = job.submit(inner, dry_run=dry_run)
-                _handle_standard_result(
-                    standard_result,
-                    job_dump=job.model_dump(),
-                    logger=logger,
-                    no_cache=no_cache,
-                )
-            else:
+        is_detached = bool(getattr(job, "detach", False))
+        if is_detached and not job.supports_detached_plan:
+            logger.debug(
+                "Job backend '%s' does not support detached plans; "
+                "falling back to monolithic submission.",
+                job.module,
+            )
+            standard_result = job.submit(inner, dry_run=dry_run)
+            _handle_standard_result(
+                standard_result,
+                job_dump=job.model_dump(),
+                logger=logger,
+                no_cache=no_cache,
+            )
+        else:
+            start_time = perf_counter()
+            try:
                 plan = inner.build_plan()
                 plan_result = job.submit_plan(plan, dry_run=dry_run)
                 _handle_plan_result(
@@ -214,17 +214,17 @@ def _dispatch_to_job(inner: CliCommand, job_kwargs: dict[str, Any]) -> None:
                     logger=logger,
                     no_cache=no_cache,
                 )
-        else:
-            standard_result = job.submit(inner, dry_run=dry_run)
-            _handle_standard_result(
-                standard_result,
-                job_dump=job.model_dump(),
-                logger=logger,
-                no_cache=no_cache,
-            )
-    finally:
-        elapsed_time = perf_counter() - start_time
-        click.echo(f"\nTotal dispatch time: {elapsed_time:.2f}s")
+            finally:
+                elapsed_time = perf_counter() - start_time
+                click.echo(f"\nTotal dispatch time: {elapsed_time:.2f}s", err=True)
+    else:
+        standard_result = job.submit(inner, dry_run=dry_run)
+        _handle_standard_result(
+            standard_result,
+            job_dump=job.model_dump(),
+            logger=logger,
+            no_cache=no_cache,
+        )
 
     sys.exit(0)
 

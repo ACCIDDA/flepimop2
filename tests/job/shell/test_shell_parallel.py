@@ -108,9 +108,33 @@ def test_parallel_rejects_nonpositive_workers(workers: int) -> None:
         ShellJob.model_validate({"execution": "parallel", "max_workers": workers})
 
 
-def test_parallel_defaults_to_four_workers() -> None:
-    """The configured concurrency limit defaults to four."""
-    assert ShellJob(execution="parallel").max_workers == 4
+@pytest.mark.parametrize(("cpus", "expected"), [(1, 1), (2, 2), (8, 4)])
+def test_parallel_default_workers_respect_affinity(cpus: int, expected: int) -> None:
+    """The default respects small CPU allocations and caps larger ones."""
+    host = SimpleNamespace(sched_getaffinity=MagicMock(return_value=set(range(cpus))))
+    with patch("flepimop2.job.shell.os", host):
+        assert ShellJob(execution="parallel").max_workers == expected
+    host.sched_getaffinity.assert_called_once_with(0)
+
+
+@pytest.mark.parametrize(("cpus", "expected"), [(None, 1), (1, 1), (2, 2), (8, 4)])
+@pytest.mark.parametrize("affinity_unavailable", [False, True])
+def test_parallel_default_workers_fall_back_to_cpu_count(
+    cpus: int | None, expected: int, *, affinity_unavailable: bool
+) -> None:
+    """Missing or unusable affinity falls back to a bounded host CPU count."""
+    host = SimpleNamespace(cpu_count=MagicMock(return_value=cpus))
+    if affinity_unavailable:
+        host.sched_getaffinity = MagicMock(side_effect=OSError("unavailable"))
+    with patch("flepimop2.job.shell.os", host):
+        assert ShellJob(execution="parallel").max_workers == expected
+    host.cpu_count.assert_called_once_with()
+
+
+def test_parallel_explicit_workers_override_default() -> None:
+    """Users can size workers themselves without querying CPU availability."""
+    with patch("flepimop2.job.shell.os", SimpleNamespace()):
+        assert ShellJob(execution="parallel", max_workers=6).max_workers == 6
 
 
 def test_parallel_rejects_detach_mutated_after_validation() -> None:
@@ -125,9 +149,11 @@ def test_parallel_rejects_detach_mutated_after_validation() -> None:
     popen.assert_not_called()
 
 
-def test_parallel_rejects_non_posix_platform() -> None:
-    """Parallel subprocess scheduling is explicitly limited to POSIX."""
+@pytest.mark.parametrize("detach", [False, True])
+def test_parallel_rejects_non_posix_platform(*, detach: bool) -> None:
+    """Platform errors take precedence even if detachment was mutated."""
     job = _parallel_job()
+    job.detach = detach
     with (
         patch("flepimop2.job.shell.os", SimpleNamespace(name="nt")),
         pytest.raises(NotImplementedError, match="POSIX"),

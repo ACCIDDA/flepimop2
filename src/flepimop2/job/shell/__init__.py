@@ -21,6 +21,7 @@ import os
 import shlex
 import shutil
 import subprocess  # noqa: S404
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
@@ -44,14 +45,45 @@ if TYPE_CHECKING:
     from flepimop2.cli import CliCommand
 
 
+def _default_max_workers() -> int:
+    """Choose at most four workers within the available CPU allocation.
+
+    Returns:
+        The CPU affinity count capped at four, falling back to the host CPU
+        count (or one if unavailable) when affinity cannot be queried.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        with suppress(OSError):
+            return max(1, min(4, len(os.sched_getaffinity(0))))
+    return max(1, min(4, os.cpu_count() or 1))
+
+
 class ShellJob(JobABC, module="shell"):
     """Run a command locally via subprocess. For dev/testing — not production.
+
+    Parallel plans stop at the first observed failure, cancel running process
+    groups, and leave pending steps unstarted. If multiple steps fail between
+    polls, the first failure in launch order is reported. Child stdout/stderr
+    is inherited and may interleave. Steps have no execution timeout; the
+    scheduler polls for completion every 50 ms.
+
+    Size ``max_workers`` so workers times threads per step fits the allocated
+    CPUs, and workers times peak memory per step fits the available memory.
+    The default only limits process count; it does not limit BLAS/OpenMP/JAX
+    threads or memory. Set ``OMP_NUM_THREADS`` and ``MKL_NUM_THREADS`` in the
+    inherited environment or ``env`` as appropriate for the step's libraries;
+    configure other thread pools (including JAX) separately. For example, with
+    eight CPUs and two threads per step, use at most four workers, lowering
+    that count further if memory is the tighter constraint. When supplying
+    ``env``, include all required variables because it replaces inheritance.
 
     Attributes:
         module: The fully-qualified module name, resolved from `module="shell"` to
             `"flepimop2.job.shell"`.
         execution: Serial command execution or dependency-aware parallel plans.
-        max_workers: Maximum concurrent workers when executing a plan.
+        max_workers: Maximum concurrent workers when executing a plan. Defaults
+            to the smaller of four and the CPU affinity count, falling back to
+            the host CPU count (or one) when affinity is unavailable.
         cwd: Optional working directory for the subprocess.
         env: Optional environment variables for the subprocess. If `None`,
             the current process environment is inherited.
@@ -62,7 +94,7 @@ class ShellJob(JobABC, module="shell"):
 
     supports_plan: ClassVar[bool] = True
     execution: Literal["serial", "parallel"] = SERIAL
-    max_workers: int = Field(default=4, ge=1)
+    max_workers: int = Field(default_factory=_default_max_workers, ge=1)
 
     cwd: Path | None = None
     env: dict[str, str] | None = None
@@ -182,13 +214,13 @@ class ShellJob(JobABC, module="shell"):
             ValueError: If detached parallel execution is requested.
             NotImplementedError: If the platform does not support POSIX processes.
         """
-        if self.detach:
-            msg = "Parallel ShellJob execution requires detach=False."
-            raise ValueError(msg)
-
         if os.name != "posix":
             msg = "Parallel ShellJob execution requires a POSIX system."
             raise NotImplementedError(msg)
+
+        if self.detach:
+            msg = "Parallel ShellJob execution requires detach=False."
+            raise ValueError(msg)
 
         # Validate dependencies before launching any processes.
         ordered_steps = resolve_plan(plan)

@@ -136,9 +136,12 @@ def test_process_dispatches_plan_to_capable_backend(
     [
         (SERIAL, False, False, False),
         (SERIAL, False, True, False),
+        (SERIAL, False, False, True),
         (PARALLEL, False, False, False),
         (PARALLEL, False, False, True),
+        (PARALLEL, False, True, False),
         (PARALLEL, True, False, False),
+        (PARALLEL, True, False, True),
     ],
 )
 def test_dispatch_reports_elapsed_time(
@@ -146,7 +149,7 @@ def test_dispatch_reports_elapsed_time(
     capsys: pytest.CaptureFixture[str],
     scenario: tuple[str, bool, bool, bool],
 ) -> None:
-    """Time submissions, including dry runs, errors, and detached fallback."""
+    """Only parallel plan dispatch reports elapsed time, always on stderr."""
     execution, detach, dry_run, fails = scenario
     config_path = tmp_path / "config.yaml"
     _make_minimal_config(config_path)
@@ -161,6 +164,7 @@ def test_dispatch_reports_elapsed_time(
     job.submit.return_value = JobDryRun(command="example") if dry_run else handle
     job.submit_plan.return_value = {"step1": handle}
     if fails:
+        job.submit.side_effect = RuntimeError("submission failed")
         job.submit_plan.side_effect = RuntimeError("submission failed")
 
     with (
@@ -171,12 +175,15 @@ def test_dispatch_reports_elapsed_time(
     ):
         _dispatch_to_job(command, {"job_target": "local", "no_cache": True})
 
-    assert "Total dispatch time: 2.50s" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "Total dispatch time" not in captured.out
     if execution == PARALLEL and not detach:
+        assert "Total dispatch time: 2.50s" in captured.err
         build_plan.assert_called_once_with()
         job.submit_plan.assert_called_once_with(plan, dry_run=dry_run)
         job.submit.assert_not_called()
     else:
+        assert "Total dispatch time" not in captured.err
         build_plan.assert_not_called()
         job.submit.assert_called_once_with(command, dry_run=dry_run)
         job.submit_plan.assert_not_called()
@@ -473,6 +480,7 @@ def test_process_parallel_rejects_backend_without_plan_support(
 @pytest.mark.parametrize("supports_plan", [False, True])
 def test_simulate_parallel_configuration_uses_submit(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     *,
     supports_plan: bool,
 ) -> None:
@@ -501,6 +509,9 @@ def test_simulate_parallel_configuration_uses_submit(
     assert excinfo.value.code == 0
     mock_job.submit.assert_called_once_with(command, dry_run=False)
     mock_job.submit_plan.assert_not_called()
+    captured = capsys.readouterr()
+    assert "Total dispatch time" not in captured.out
+    assert "Total dispatch time" not in captured.err
 
 
 def test_job_execution_defaults_to_serial() -> None:
