@@ -131,6 +131,69 @@ def test_process_dispatches_plan_to_capable_backend(
     mock_job.submit.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        (SERIAL, False, False, False),
+        (SERIAL, False, True, False),
+        (SERIAL, False, False, True),
+        (PARALLEL, False, False, False),
+        (PARALLEL, False, False, True),
+        (PARALLEL, False, True, False),
+        (PARALLEL, True, False, False),
+        (PARALLEL, True, False, True),
+    ],
+)
+def test_dispatch_reports_elapsed_time(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    scenario: tuple[str, bool, bool, bool],
+) -> None:
+    """Only parallel plan dispatch reports elapsed time, always on stderr."""
+    execution, detach, dry_run, fails = scenario
+    config_path = tmp_path / "config.yaml"
+    _make_minimal_config(config_path)
+    command = ProcessCommand(config=config_path, target="step1", dry_run=dry_run)
+    plan = {"step1": {"command": ["flepimop2", "process"], "depends": []}}
+    job = MagicMock()
+    job.execution = execution
+    job.detach = detach
+    job.supports_plan = True
+    job.supports_detached_plan = False
+    handle = JobHandle(job_id="1", backend="test")
+    job.submit.return_value = JobDryRun(command="example") if dry_run else handle
+    job.submit_plan.return_value = {"step1": handle}
+    if fails:
+        job.submit.side_effect = RuntimeError("submission failed")
+        job.submit_plan.side_effect = RuntimeError("submission failed")
+
+    with (
+        patch("flepimop2.cli._job_command.build_job", return_value=job),
+        patch.object(command, "build_plan", return_value=plan) as build_plan,
+        patch("flepimop2.cli._job_command.perf_counter", side_effect=[10.0, 12.5]),
+        pytest.raises(RuntimeError if fails else SystemExit) as excinfo,
+    ):
+        _dispatch_to_job(command, {"job_target": "local", "no_cache": True})
+
+    captured = capsys.readouterr()
+    assert "Total dispatch time" not in captured.out
+    if execution == PARALLEL and not detach:
+        assert "Total dispatch time: 2.50s" in captured.err
+        build_plan.assert_called_once_with()
+        job.submit_plan.assert_called_once_with(plan, dry_run=dry_run)
+        job.submit.assert_not_called()
+    else:
+        assert "Total dispatch time" not in captured.err
+        build_plan.assert_not_called()
+        job.submit.assert_called_once_with(command, dry_run=dry_run)
+        job.submit_plan.assert_not_called()
+    if fails:
+        assert str(excinfo.value) == "submission failed"
+    else:
+        assert isinstance(excinfo.value, SystemExit)
+        assert excinfo.value.code == 0
+
+
 def test_process_dispatch_resolves_configured_job_backend(
     tmp_path: Path,
 ) -> None:
@@ -417,6 +480,7 @@ def test_process_parallel_rejects_backend_without_plan_support(
 @pytest.mark.parametrize("supports_plan", [False, True])
 def test_simulate_parallel_configuration_uses_submit(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
     *,
     supports_plan: bool,
 ) -> None:
@@ -445,6 +509,9 @@ def test_simulate_parallel_configuration_uses_submit(
     assert excinfo.value.code == 0
     mock_job.submit.assert_called_once_with(command, dry_run=False)
     mock_job.submit_plan.assert_not_called()
+    captured = capsys.readouterr()
+    assert "Total dispatch time" not in captured.out
+    assert "Total dispatch time" not in captured.err
 
 
 def test_job_execution_defaults_to_serial() -> None:

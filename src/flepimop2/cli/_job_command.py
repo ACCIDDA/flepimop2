@@ -20,6 +20,7 @@ __all__ = ["job_group"]
 import logging
 import sys
 from collections.abc import Mapping
+from time import perf_counter
 from typing import Any
 
 import click
@@ -202,15 +203,20 @@ def _dispatch_to_job(inner: CliCommand, job_kwargs: dict[str, Any]) -> None:
                 no_cache=no_cache,
             )
         else:
-            plan = inner.build_plan()
-            plan_result = job.submit_plan(plan, dry_run=dry_run)
-            _handle_plan_result(
-                plan_result,
-                plan,
-                job_dump=job.model_dump(),
-                logger=logger,
-                no_cache=no_cache,
-            )
+            start_time = perf_counter()
+            try:
+                plan = inner.build_plan()
+                plan_result = job.submit_plan(plan, dry_run=dry_run)
+                _handle_plan_result(
+                    plan_result,
+                    plan,
+                    job_dump=job.model_dump(),
+                    logger=logger,
+                    no_cache=no_cache,
+                )
+            finally:
+                elapsed_time = perf_counter() - start_time
+                click.echo(f"\nTotal dispatch time: {elapsed_time:.2f}s", err=True)
     else:
         standard_result = job.submit(inner, dry_run=dry_run)
         _handle_standard_result(
