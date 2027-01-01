@@ -19,7 +19,7 @@ import math
 
 import pytest
 
-from flepimop2.axis import Axis
+from flepimop2.axis import Axis, AxisCollection
 
 
 @pytest.mark.parametrize(
@@ -101,3 +101,26 @@ def test_log_axis_preserves_finite_extreme_domain() -> None:
     assert edges[0] == pytest.approx(1e-300, rel=0, abs=0)
     assert edges[-1] == pytest.approx(1e300, rel=0, abs=0)
     assert edges == pytest.approx((1e-300, 1e-150, 1.0, 1e150, 1e300), rel=1e-12, abs=0)
+
+
+def test_axis_with_explicit_edges() -> None:
+    """Explicit edges define the bins, and the points are their midpoints."""
+    axis = AxisCollection.from_config({
+        "age": {"kind": "continuous", "edges": [0, 1, 5, 18]}
+    })["age"]
+    assert axis.size == 3
+    assert axis.bin_edges() == (0.0, 1.0, 5.0, 18.0)
+    assert axis.bins() == ((0.0, 1.0), (1.0, 5.0), (5.0, 18.0))
+    assert axis.points() == (0.5, 3.0, 11.5)
+
+
+def test_axis_with_explicit_points_has_no_bins() -> None:
+    """Explicit points are kept as given and do not define bins."""
+    axis = AxisCollection.from_config({
+        "dose": {"kind": "continuous", "points": [0.0, 0.5, 2.0, 10.0]}
+    })["dose"]
+    assert axis.size == 4
+    assert axis.domain == (0.0, 10.0)
+    assert axis.points() == (0.0, 0.5, 2.0, 10.0)
+    with pytest.raises(ValueError, match="defined by points and has no bins"):
+        axis.bins()

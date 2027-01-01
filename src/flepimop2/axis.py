@@ -84,7 +84,9 @@ class Axis:
         labels: Optional labels for categorical axes.
         values: Optional integer values associated with categorical labels.
         domain: Closed numeric domain for continuous axes.
-        spacing: Spacing rule for continuous axes.
+        spacing: Spacing rule for continuous axes without explicit values.
+        edges: Explicit bin edges of a continuous axis.
+        coordinates: Explicit points of a continuous axis without bins.
 
     Notes:
         Continuous axes intentionally support both point-style and bin-style
@@ -101,6 +103,8 @@ class Axis:
     values: tuple[int, ...] | None = None
     domain: tuple[float, float] | None = None
     spacing: Literal["linear", "log"] | None = None
+    edges: tuple[float, ...] | None = None
+    coordinates: tuple[float, ...] | None = None
 
     def _continuous_domain(self) -> tuple[float, float]:
         """
@@ -113,8 +117,8 @@ class Axis:
 
         Raises:
             TypeError: If this is not a continuous axis.
-            ValueError: If the continuous axis is missing domain or spacing
-                metadata.
+            ValueError: If the continuous axis is missing its domain, or has
+                neither a spacing nor explicit values.
 
         Examples:
             >>> from flepimop2.axis import Axis
@@ -146,7 +150,8 @@ class Axis:
                 "support point and bin helpers."
             )
             raise TypeError(msg)
-        if self.domain is None or self.spacing is None:
+        explicit = self.edges is not None or self.coordinates is not None
+        if self.domain is None or (self.spacing is None and not explicit):
             msg = (
                 f"Continuous axis '{self.name}' must define both domain and "
                 "spacing to derive point or bin helpers."
@@ -163,8 +168,12 @@ class Axis:
         Returns:
             The bin-edge coordinates with length `size + 1`.
 
+        Raises:
+            ValueError: If the axis has explicit points, which do not define bins.
+
         Notes:
-            Linear axes use `np.linspace(lower, upper, size + 1)`. Log axes use
+            Explicit edges are returned unchanged. Linear axes use
+            `np.linspace(lower, upper, size + 1)`. Log axes use
             `np.geomspace(lower, upper, size + 1)`.
 
         Examples:
@@ -180,6 +189,14 @@ class Axis:
             (0.0, 2.0, 4.0, 6.0, 8.0)
         """
         lo, hi = self._continuous_domain()
+        if self.edges is not None:
+            return self.edges
+        if self.coordinates is not None:
+            msg = (
+                f"Continuous axis '{self.name}' is defined by points and has no bins. "
+                "Define it by its edges to use bins."
+            )
+            raise ValueError(msg)
         if self.spacing == "linear":
             edges = np.linspace(lo, hi, self.size + 1, dtype=np.float64)
         else:
@@ -215,7 +232,8 @@ class Axis:
         """
         Representative Continuous Points.
 
-        Return one representative point for each continuous bin.
+        Return the explicit points of the axis, or one representative point for each
+        continuous bin.
 
         Returns:
             A tuple of representative point coordinates with length `size`.
@@ -223,7 +241,7 @@ class Axis:
         Notes:
             Points are the centroids of the bins returned by
             [Axis.bins][flepimop2.axis.Axis.bins], arithmetic midpoints for linear
-            spacing and geometric means for log spacing.
+            spacing and explicit edges, and geometric means for log spacing.
 
         Examples:
             >>> from pprint import pp
@@ -251,6 +269,10 @@ class Axis:
              0.0001778279410038923)
         """
         lo, hi = self._continuous_domain()
+        if self.coordinates is not None:
+            return self.coordinates
+        if self.edges is not None:
+            return tuple(0.5 * (a + b) for a, b in pairwise(self.edges))
         if self.spacing == "linear":
             edges = np.linspace(lo, hi, self.size + 1, dtype=np.float64)
             points = 0.5 * (edges[:-1] + edges[1:])
@@ -278,6 +300,8 @@ class Axis:
                 size=model.size,
                 domain=model.domain,
                 spacing=model.spacing,
+                edges=model.edges,
+                coordinates=model.points,
             )
         return cls(
             name=name,
