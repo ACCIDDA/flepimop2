@@ -83,9 +83,10 @@ quality: ci-ruff ci-mypy
 [group('docs')]
 [unix]
 reference:
-    uv run scripts/authors.py
-    uv run scripts/citation.py
-    uv run scripts/api-reference.py
+    # These scripts have their own dependencies and no lockfile.
+    env -u UV_LOCKED uv run scripts/authors.py
+    env -u UV_LOCKED uv run scripts/citation.py
+    env -u UV_LOCKED uv run scripts/api-reference.py
     uv run scripts/generate_docs_downloads.py
     cp CHANGELOG.md docs/changelog.md
     cp CONTRIBUTING.md docs/development/contributing.md

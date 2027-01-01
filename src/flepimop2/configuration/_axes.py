@@ -15,11 +15,36 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 __all__ = []
 
+import math
+from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
 from flepimop2.typing import IdentifierString
+
+
+def _increasing_numbers(values: object, *, minimum: int) -> tuple[float, ...] | None:
+    """
+    Read finite numbers in strictly increasing order.
+
+    Returns:
+        The numbers, or `None` if `values` are not such numbers.
+    """
+    if not isinstance(values, Iterable) or isinstance(values, str | bytes | Mapping):
+        return None
+    try:
+        numbers = tuple(float(value) for value in values)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        len(numbers) < minimum
+        or not all(map(math.isfinite, numbers))
+        or any(a >= b for a, b in pairwise(numbers))
+    ):
+        return None
+    return numbers
 
 
 class ContinuousAxisModel(BaseModel):
@@ -28,20 +53,100 @@ class ContinuousAxisModel(BaseModel):
 
     Attributes:
         kind: Discriminator field; always `"continuous"`.
-        domain: A `[lo, hi]` pair of floats defining the axis extent.
-        size: Number of evenly-spaced points.  Required for continuous axes.
-        spacing: Whether points are spaced `"linear"` or `"log"`-uniformly.
+        domain: A `[lo, hi]` pair of floats defining the axis extent. Required with
+            `size`. Otherwise it defaults to the first and last of `edges` or `points`.
+        size: Number of points. With `edges` or `points` it follows from
+            them.
+        spacing: Whether points are spaced `"linear"` or `"log"`-uniformly. It is
+            `None` with `edges` or `points`.
+        edges: Increasing bin edges, one more than there are bins. The points of the
+            axis are the midpoints of the bins.
+        points: Increasing points. The axis then has no bins.
+
+    Notes:
+        Give one of `size`, `edges` and `points`. A `domain` or `size` given with
+        `edges` or `points` must agree with them: `edges` start and end at the domain,
+        and `points` are within it.
 
     Examples:
         >>> from flepimop2.configuration._axes import ContinuousAxisModel
         >>> ContinuousAxisModel(domain=(0.0, 12.0), size=5, spacing="linear")
-        ContinuousAxisModel(kind='continuous', domain=(0.0, 12.0), size=5, spacing='linear')
+        ContinuousAxisModel(kind='continuous', domain=(0.0, 12.0), size=5, spacing='linear', edges=None, points=None)
+        >>> ages = ContinuousAxisModel.model_validate({
+        ...     "edges": [0, 1, 5, 18, 65, 100]
+        ... })
+        >>> ages.domain, ages.size
+        ((0.0, 100.0), 5)
+
+        In a configuration file:
+
+        ```yaml
+        axes:
+          age:
+            kind: continuous
+            edges: [0, 1, 5, 18, 65, 100]
+          dose:
+            kind: continuous
+            points: [0.0, 0.5, 2.0, 10.0]
+        ```
     """  # noqa: E501
 
     kind: Literal["continuous"] = "continuous"
     domain: tuple[float, float]
     size: int = Field(gt=1)
-    spacing: Literal["linear", "log"] = "linear"
+    spacing: Literal["linear", "log"] | None = "linear"
+    edges: tuple[float, ...] | None = None
+    points: tuple[float, ...] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_from_explicit_values(cls, data: object) -> object:
+        """
+        Fill in the domain, size and spacing of an axis with explicit values.
+
+        Returns:
+            The input, with the fields that follow from `edges` or `points`.
+
+        Raises:
+            ValueError: If both `edges` and `points` are given, if `spacing` is given
+                with one of them, or if they are not increasing numbers.
+
+        Examples:
+            >>> from flepimop2.configuration._axes import ContinuousAxisModel
+            >>> ContinuousAxisModel.model_validate({"points": [0.0, 0.5, 2.0]}).domain
+            (0.0, 2.0)
+            >>> ContinuousAxisModel.model_validate({"points": [0.0, 2.0, 0.5]})
+            Traceback (most recent call last):
+                ...
+            pydantic_core._pydantic_core.ValidationError: 1 validation error for ContinuousAxisModel
+              Value error, 'points' must be at least 2 finite numbers in increasing order, given [0.0, 2.0, 0.5] [...]
+                For further information visit ...
+        """  # noqa: E501
+        if not isinstance(data, Mapping):
+            return data
+        given = [name for name in ("edges", "points") if data.get(name) is not None]
+        if not given:
+            return data
+        if len(given) > 1:
+            msg = "give either 'edges' or 'points', not both"
+            raise ValueError(msg)
+        name = given[0]
+        if data.get("spacing") is not None:
+            msg = f"'spacing' cannot be given with '{name}'"
+            raise ValueError(msg)
+        values = _increasing_numbers(data[name], minimum=3 if name == "edges" else 2)
+        if values is None:
+            msg = (
+                f"'{name}' must be at least {3 if name == 'edges' else 2} finite "
+                f"numbers in increasing order, given {data[name]!r}"
+            )
+            raise ValueError(msg)
+        derived = {**data, name: values, "spacing": None}
+        if derived.get("domain") is None:
+            derived["domain"] = (values[0], values[-1])
+        if derived.get("size") is None:
+            derived["size"] = len(values) - (name == "edges")
+        return derived
 
     @model_validator(mode="after")
     def _validate_domain_and_size(self) -> Self:
@@ -56,11 +161,12 @@ class ContinuousAxisModel(BaseModel):
                 bound.
             ValueError: If `spacing` is `"log"` and the lower bound of the domain is
                 not strictly positive.
+            ValueError: If `spacing` is `None` without `edges` or `points`.
 
         Examples:
             >>> from flepimop2.configuration._axes import ContinuousAxisModel
             >>> ContinuousAxisModel(domain=[0.0, 10.0], size=5)
-            ContinuousAxisModel(kind='continuous', domain=(0.0, 10.0), size=5, spacing='linear')
+            ContinuousAxisModel(kind='continuous', domain=(0.0, 10.0), size=5, spacing='linear', edges=None, points=None)
             >>> ContinuousAxisModel(domain=[10.0, 0.0], size=5)
             Traceback (most recent call last):
                 ...
@@ -86,6 +192,40 @@ class ContinuousAxisModel(BaseModel):
             raise ValueError(msg)
         if self.spacing == "log" and lo <= 0:
             msg = f"log spacing requires a strictly positive lower bound, given {lo}"
+            raise ValueError(msg)
+        if self.spacing is None and self.edges is None and self.points is None:
+            msg = "'spacing' must be 'linear' or 'log' without 'edges' or 'points'"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_explicit_values(self) -> Self:
+        """
+        Validate that `edges` and `points` agree with `domain` and `size`.
+
+        Returns:
+            The validated `ContinuousAxisModel` instance.
+
+        Raises:
+            ValueError: If they do not agree.
+        """
+        name = "points" if self.edges is None else "edges"
+        values = self.points if self.edges is None else self.edges
+        if values is None:
+            return self
+        size = len(values) - (name == "edges")
+        if self.size != size:
+            msg = f"'size' is {self.size}, but '{name}' gives {size} positions"
+            raise ValueError(msg)
+        lo, hi = self.domain
+        if name == "edges" and (lo, hi) != (values[0], values[-1]):
+            msg = (
+                f"'edges' must start and end at the domain, ({lo}, {hi}), "
+                f"given {values[0]} and {values[-1]}"
+            )
+            raise ValueError(msg)
+        if values[0] < lo or values[-1] > hi:
+            msg = f"'points' must be within the domain, ({lo}, {hi}), given {values}"
             raise ValueError(msg)
         return self
 

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Continuous axes accept explicit bin `edges` or `points` instead of `size` and
+  `spacing`, for example for uneven age groups. See
+  [#389](https://github.com/ACCIDDA/flepimop2/issues/389).
 - Add an illustrated provider-role table and editable TikZ schematic to the
   external-provider tutorial, with source/export checks in documentation builds.
 - Added static array-backend advertisement for engines and parameters, a single
