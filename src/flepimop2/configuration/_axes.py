@@ -16,13 +16,35 @@
 __all__ = []
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from itertools import pairwise
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
 from flepimop2.typing import IdentifierString
+
+
+def _increasing_numbers(values: object, *, minimum: int) -> tuple[float, ...] | None:
+    """
+    Read finite numbers in strictly increasing order.
+
+    Returns:
+        The numbers, or `None` if `values` are not such numbers.
+    """
+    if not isinstance(values, Iterable) or isinstance(values, str | bytes | Mapping):
+        return None
+    try:
+        numbers = tuple(float(value) for value in values)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        len(numbers) < minimum
+        or not all(map(math.isfinite, numbers))
+        or any(a >= b for a, b in pairwise(numbers))
+    ):
+        return None
+    return numbers
 
 
 class ContinuousAxisModel(BaseModel):
@@ -33,7 +55,7 @@ class ContinuousAxisModel(BaseModel):
         kind: Discriminator field; always `"continuous"`.
         domain: A `[lo, hi]` pair of floats defining the axis extent. Required with
             `size`. Otherwise it defaults to the first and last of `edges` or `points`.
-        size: Number of evenly-spaced points. With `edges` or `points` it follows from
+        size: Number of points. With `edges` or `points` it follows from
             them.
         spacing: Whether points are spaced `"linear"` or `"log"`-uniformly. It is
             `None` with `edges` or `points`.
@@ -55,14 +77,26 @@ class ContinuousAxisModel(BaseModel):
         ... })
         >>> ages.domain, ages.size
         ((0.0, 100.0), 5)
+
+        In a configuration file:
+
+        ```yaml
+        axes:
+          age:
+            kind: continuous
+            edges: [0, 1, 5, 18, 65, 100]
+          dose:
+            kind: continuous
+            points: [0.0, 0.5, 2.0, 10.0]
+        ```
     """  # noqa: E501
 
     kind: Literal["continuous"] = "continuous"
     domain: tuple[float, float]
     size: int = Field(gt=1)
     spacing: Literal["linear", "log"] | None = "linear"
-    edges: tuple[float, ...] | None = Field(default=None, min_length=3)
-    points: tuple[float, ...] | None = Field(default=None, min_length=2)
+    edges: tuple[float, ...] | None = None
+    points: tuple[float, ...] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -74,9 +108,20 @@ class ContinuousAxisModel(BaseModel):
             The input, with the fields that follow from `edges` or `points`.
 
         Raises:
-            ValueError: If both `edges` and `points` are given, or `spacing` is given
-                with one of them.
-        """
+            ValueError: If both `edges` and `points` are given, if `spacing` is given
+                with one of them, or if they are not increasing numbers.
+
+        Examples:
+            >>> from flepimop2.configuration._axes import ContinuousAxisModel
+            >>> ContinuousAxisModel.model_validate({"points": [0.0, 0.5, 2.0]}).domain
+            (0.0, 2.0)
+            >>> ContinuousAxisModel.model_validate({"points": [0.0, 2.0, 0.5]})
+            Traceback (most recent call last):
+                ...
+            pydantic_core._pydantic_core.ValidationError: 1 validation error for ContinuousAxisModel
+              Value error, 'points' must be at least 2 finite numbers in increasing order, given [0.0, 2.0, 0.5] [...]
+                For further information visit ...
+        """  # noqa: E501
         if not isinstance(data, Mapping):
             return data
         given = [name for name in ("edges", "points") if data.get(name) is not None]
@@ -89,13 +134,18 @@ class ContinuousAxisModel(BaseModel):
         if data.get("spacing") is not None:
             msg = f"'spacing' cannot be given with '{name}'"
             raise ValueError(msg)
-        values = data[name]
-        derived = {**data, "spacing": None}
-        if isinstance(values, Sequence) and not isinstance(values, str) and values:
-            if derived.get("domain") is None:
-                derived["domain"] = (values[0], values[-1])
-            if derived.get("size") is None:
-                derived["size"] = len(values) - (name == "edges")
+        values = _increasing_numbers(data[name], minimum=3 if name == "edges" else 2)
+        if values is None:
+            msg = (
+                f"'{name}' must be at least {3 if name == 'edges' else 2} finite "
+                f"numbers in increasing order, given {data[name]!r}"
+            )
+            raise ValueError(msg)
+        derived = {**data, name: values, "spacing": None}
+        if derived.get("domain") is None:
+            derived["domain"] = (values[0], values[-1])
+        if derived.get("size") is None:
+            derived["size"] = len(values) - (name == "edges")
         return derived
 
     @model_validator(mode="after")
@@ -151,35 +201,18 @@ class ContinuousAxisModel(BaseModel):
     @model_validator(mode="after")
     def _validate_explicit_values(self) -> Self:
         """
-        Validate `edges` and `points`, and their agreement with the other fields.
+        Validate that `edges` and `points` agree with `domain` and `size`.
 
         Returns:
             The validated `ContinuousAxisModel` instance.
 
         Raises:
-            ValueError: If the values are not finite and strictly increasing, or do not
-                agree with `domain` or `size`.
-
-        Examples:
-            >>> from flepimop2.configuration._axes import ContinuousAxisModel
-            >>> ContinuousAxisModel.model_validate({"points": [0.0, 0.5, 2.0]}).domain
-            (0.0, 2.0)
-            >>> ContinuousAxisModel.model_validate({"points": [0.0, 2.0, 0.5]})
-            Traceback (most recent call last):
-                ...
-            pydantic_core._pydantic_core.ValidationError: 1 validation error for ContinuousAxisModel
-              Value error, 'points' must be finite and strictly increasing, given (0.0, 2.0, 0.5) [...]
-                For further information visit ...
-        """  # noqa: E501
+            ValueError: If they do not agree.
+        """
         name = "points" if self.edges is None else "edges"
         values = self.points if self.edges is None else self.edges
         if values is None:
             return self
-        if not all(map(math.isfinite, values)) or any(
-            a >= b for a, b in pairwise(values)
-        ):
-            msg = f"'{name}' must be finite and strictly increasing, given {values}"
-            raise ValueError(msg)
         size = len(values) - (name == "edges")
         if self.size != size:
             msg = f"'size' is {self.size}, but '{name}' gives {size} positions"

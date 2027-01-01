@@ -142,7 +142,7 @@ class Axis:
             ... )._continuous_domain()
             Traceback (most recent call last):
                 ...
-            ValueError: Continuous axis 'time' must define both domain and spacing to derive point or bin helpers.
+            ValueError: Continuous axis 'time' must define its domain and its spacing, edges or coordinates to derive point or bin helpers.
         """  # noqa: E501
         if self.kind != "continuous":
             msg = (
@@ -153,8 +153,8 @@ class Axis:
         explicit = self.edges is not None or self.coordinates is not None
         if self.domain is None or (self.spacing is None and not explicit):
             msg = (
-                f"Continuous axis '{self.name}' must define both domain and "
-                "spacing to derive point or bin helpers."
+                f"Continuous axis '{self.name}' must define its domain and its "
+                "spacing, edges or coordinates to derive point or bin helpers."
             )
             raise ValueError(msg)
         return self.domain
@@ -272,7 +272,7 @@ class Axis:
         if self.coordinates is not None:
             return self.coordinates
         if self.edges is not None:
-            return tuple(0.5 * (a + b) for a, b in pairwise(self.edges))
+            return tuple(0.5 * a + 0.5 * b for a, b in pairwise(self.edges))
         if self.spacing == "linear":
             edges = np.linspace(lo, hi, self.size + 1, dtype=np.float64)
             points = 0.5 * (edges[:-1] + edges[1:])

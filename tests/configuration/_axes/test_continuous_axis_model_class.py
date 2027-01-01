@@ -15,8 +15,10 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """Unit tests for the `ContinuousAxisModel` class."""
 
+from collections.abc import Callable
 from typing import Literal
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -94,14 +96,6 @@ def test_explicit_points_define_the_other_fields() -> None:
         ({"points": [0, 1, 2], "size": 2}, "'size' is 2, but 'points' gives 3"),
         ({"edges": [0, 1, 2], "domain": [0, 3]}, "start and end at the domain"),
         ({"points": [0, 1, 2], "domain": [0, 1.5]}, "within the domain"),
-        ({"edges": [0, 2, 1, 3]}, "strictly increasing"),
-        ({"edges": [0, 1, 1, 3]}, "strictly increasing"),
-        ({"points": [0, float("nan"), 3]}, "finite"),
-        ({"points": [0, 1, float("inf")]}, "finite"),
-        ({"edges": [0, 1]}, "at least 3 items"),
-        ({"points": [0]}, "at least 2 items"),
-        ({"edges": []}, "at least 3 items"),
-        ({"edges": "0, 1, 2"}, "valid tuple"),
         ({"domain": [0, 1], "size": 2, "spacing": None}, "'spacing' must be"),
         ({"domain": [0, 1]}, "Field required"),
         ({"size": 2}, "Field required"),
@@ -111,3 +105,36 @@ def test_explicit_values_invalid(config: dict[str, object], message: str) -> Non
     """Conflicting or unordered values are refused."""
     with pytest.raises(ValidationError, match=message):
         ContinuousAxisModel.model_validate(config)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [0, 2, 1, 3],
+        [0, 1, 1, 3],
+        [10, 5, 0],
+        [0, float("nan"), 3],
+        [0, 1, float("inf")],
+        [0],
+        [],
+        ["a", "b", "c"],
+        [[0, 1], [1, 2], [2, 3]],
+        "012",
+        5,
+        {0: 1, 1: 2, 2: 3},
+    ],
+)
+@pytest.mark.parametrize("name", ["edges", "points"])
+def test_explicit_values_not_increasing_numbers(name: str, values: object) -> None:
+    """One message names the field, without errors for derived fields."""
+    with pytest.raises(ValidationError, match=f"'{name}' must be at least") as error:
+        ContinuousAxisModel.model_validate({name: values})
+    assert error.value.error_count() == 1
+
+
+@pytest.mark.parametrize("convert", [np.asarray, iter, tuple])
+def test_explicit_values_from_python(convert: Callable[[list[float]], object]) -> None:
+    """Arrays and iterators are read like lists."""
+    values = [0.0, 1.0, 5.0]
+    m = ContinuousAxisModel.model_validate({"edges": convert(values)})
+    assert m == ContinuousAxisModel.model_validate({"edges": values})
