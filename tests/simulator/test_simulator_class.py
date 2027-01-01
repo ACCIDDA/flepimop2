@@ -20,8 +20,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from flepimop2.axis import AxisCollection
 from flepimop2.configuration import ConfigurationModel
+from flepimop2.engine.wrapper import WrapperEngine
 from flepimop2.simulator import Simulator
+from flepimop2.system.abc import SystemABC
+from flepimop2.system.wrapper import WrapperSystem
 
 ENGINE_SCRIPT = (
     Path(__file__).parent.parent
@@ -37,13 +41,14 @@ SYSTEM_SCRIPT = (
 )
 
 
-def test_simulator_resolves_inputs_and_runs(
-    tmp_path: Path,
-) -> None:
-    """Simulator should resolve structured inputs and execute the engine."""
-    output_root = tmp_path / "model_output"
-    output_root.mkdir()
-    config = ConfigurationModel.model_validate({
+def _configuration(output_root: Path) -> ConfigurationModel:
+    """
+    Describe a simulation with an age axis and wrapped scripts.
+
+    Returns:
+        The validated configuration.
+    """
+    return ConfigurationModel.model_validate({
         "axes": {
             "age": {
                 "kind": "categorical",
@@ -95,7 +100,15 @@ def test_simulator_resolves_inputs_and_runs(
         },
     })
 
-    simulator = Simulator.from_configuration_model(config)
+
+def test_simulator_resolves_inputs_and_runs(
+    tmp_path: Path,
+) -> None:
+    """Simulator should resolve structured inputs and execute the engine."""
+    output_root = tmp_path / "model_output"
+    output_root.mkdir()
+
+    simulator = Simulator.from_configuration_model(_configuration(output_root))
     initial_state, params = simulator.resolve_inputs()
 
     assert simulator.target == "demo"
@@ -119,3 +132,24 @@ def test_simulator_resolves_inputs_and_runs(
         result_array[1, 1:],
         np.array([100.4, 100.4, 100.4, 1.4, 1.4, 1.4, 0.4, 0.4, 0.4]),
     )
+
+
+def test_system_receives_the_axes_before_the_engine_validates_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An engine should validate a system that already knows its axes."""
+    calls: list[str | AxisCollection] = []
+
+    def set_axes(_system: WrapperSystem, axes: AxisCollection) -> None:
+        calls.append(axes)
+
+    def validate_system(_engine: WrapperEngine, _system: SystemABC) -> None:
+        calls.append("validated")
+
+    monkeypatch.setattr(WrapperSystem, "set_axes", set_axes)
+    monkeypatch.setattr(WrapperEngine, "validate_system", validate_system)
+
+    simulator = Simulator.from_configuration_model(_configuration(tmp_path))
+
+    assert calls == [simulator.axes, "validated"]
+    assert simulator.axes["age"].labels == ("0-17", "18-64", "65+")

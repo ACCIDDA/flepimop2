@@ -140,6 +140,7 @@ class Simulator:
         self.engine = engine
         self.backend = backend
 
+        self.system.set_axes(self.axes)
         if issues := self.engine.validate_system(self.system):
             raise Flepimop2ValidationError(issues)
 

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Systems can override `SystemABC.set_axes` to receive the axes of the simulation
+  before the engine validates them. See
+  [#391](https://github.com/ACCIDDA/flepimop2/issues/391).
 - Add an illustrated provider-role table and editable TikZ schematic to the
   external-provider tutorial, with source/export checks in documentation builds.
 - Added static array-backend advertisement for engines and parameters, a single

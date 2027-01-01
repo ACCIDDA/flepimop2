@@ -114,7 +114,7 @@ When simulations finish, `Simulator` automatically converts non-NumPy output arr
 
 Custom engines and systems are simple to implement once you know the required hooks. Keep the interfaces small and explicit, and let `flepimop2` handle construction and validation.
 
-- Systems must inherit from `SystemABC` and supply a stepper (via `PrivateAttr` + `model_post_init`) as well as required attributes `module` and `state_change`.
+- Systems must inherit from `SystemABC` and supply a stepper (via `PrivateAttr` + `model_post_init`) as well as required attributes `module` and `state_change`. A system that needs the configured axes before the engine validates it can override the optional `set_axes` hook.
 - Engines must inherit from `EngineABC`, advertise their `backend` (`ClassVar[ArrayBackend | str]`), and supply a runner function compatible with `SystemProtocol` (via `PrivateAttr` + `model_post_init`) as well as the required `module` attribute and the optional `validate_system` hook.
 - Wrapped scripts can dynamically specify `ARRAY_BACKEND` and `coerce_array`.
 - Both use `model_post_init` for any initialization logic that runs after Pydantic has validated configuration fields.
