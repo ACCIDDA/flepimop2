@@ -171,6 +171,24 @@ class SystemABC(ModuleBase, module_namespace="system"):
             )
         return requests
 
+    def set_axes(self, axes: AxisCollection) -> None:
+        """
+        Receive the axes of the simulation.
+
+        Each simulator calls this once when it is constructed, before the engine
+        validates the system. The default does nothing.
+
+        Args:
+            axes: Resolved runtime axes for the active simulation.
+
+        Notes:
+            Override this in systems that need the axes to complete their definition,
+            for example to offer options that depend on the axes to the engine. Raise
+            an error here if the system cannot use the axes. Two simulators can share
+            a system, so a later call may pass other axes. `validate_module` can run
+            before any axes are known.
+        """
+
     def model_state(  # noqa: PLR6301
         self,
         axes: AxisCollection,  # noqa: ARG002
