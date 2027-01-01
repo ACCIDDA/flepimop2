@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `just reference` runs its standalone scripts without `UV_LOCKED`, because uv 0.14
+  refuses scripts without a lockfile.
 - Bumped development and runtime dependencies in the minor group (including array-api-compat 1.16, pydantic 2.14, mkdocs-material 9.8, pandas 3.1, pytest 9.2, and Ruff 0.17), updating mkdocstrings compatibility and type annotations. See [#377](https://github.com/ACCIDDA/flepimop2/pull/377).
 - Simplified the README and documentation introduction to describe provider roles
   and the records needed to reproduce a campaign. See [#362](https://github.com/ACCIDDA/flepimop2/pull/362).
